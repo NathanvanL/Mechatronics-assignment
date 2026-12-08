@@ -696,14 +696,6 @@ if bandwidth is not None:
 else:
     print("No downward -3 dB crossing found.")
 
-
-# ============================================================
-# EXPERIMENT 3 - DERIVATIVE FREQUENCY
-# ============================================================
-# ============================================================
-# GENERAL FUNCTION: FIND FREQUENCY CROSSINGS
-# ============================================================
-
 def find_crossings(f, y, target=0):
 
     crossings = []
@@ -728,228 +720,163 @@ def find_crossings(f, y, target=0):
 
     return crossings
 
-# Fixed controller parameters
-kp_fixed = 0.1719
-fi_fixed = 102.0
-ft_fixed = 1500.0
 
-# Derivative frequencies to investigate
-fd_values = [50, 75, 100, 130, 166.67,
-             200, 250, 300, 400, 500]
+# ============================================================
+# EXPERIMENT 5A - FIRST NOTCH FILTER
+# ============================================================
 
+# Initial notch filter parameters
+fn = 485.0
+zeta_z = 0.04
+zeta_p = 0.20
+
+wn = 2 * np.pi * fn
+
+# Complex frequency
 s = 1j * w
 
-results_fd = []
-responses_fd = []
-
-for fd_test in fd_values:
-
-    # Convert frequencies to rad/s
-    wi = 2 * np.pi * fi_fixed
-    wd = 2 * np.pi * fd_test
-    wt = 2 * np.pi * ft_fixed
-
-    # Controller frequency response
-    C_test = kp_fixed * (
-        (1 + wi / s)
-        * (1 + s / wd)
-        / (1 + s / wt)
-    )
-
-    # Open-loop response
-    L_test = H_total * C_test
-
-    magnitude_db = 20 * np.log10(np.abs(L_test))
-
-    phase_deg = np.unwrap(
-        np.angle(L_test)
-    ) * 180 / np.pi
-
-    # --------------------------------------------------------
-    # PHASE MARGIN
-    # --------------------------------------------------------
-
-    gain_crossings = find_crossings(
-        f, magnitude_db, 0
-    )
-
-    PM_values = []
-
-    for fc_cross in gain_crossings:
-
-        phase_at_fc = np.interp(
-            np.log10(fc_cross),
-            np.log10(f),
-            phase_deg
-        )
-
-        PM_values.append(180 + phase_at_fc)
-
-    PM_min = min(PM_values) if PM_values else np.nan
-
-    # --------------------------------------------------------
-    # GAIN MARGIN
-    # --------------------------------------------------------
-
-    GM_values = []
-
-    phase_targets = np.arange(
-        -180,
-        phase_deg.min() - 1,
-        -360
-    )
-
-    for target_phase in phase_targets:
-
-        phase_crossings = find_crossings(
-            f, phase_deg, target_phase
-        )
-
-        for fpc in phase_crossings:
-
-            mag_at_fpc = np.interp(
-                np.log10(fpc),
-                np.log10(f),
-                magnitude_db
-            )
-
-            GM_values.append(-mag_at_fpc)
-
-    GM_min = min(GM_values) if GM_values else np.inf
-
-    # --------------------------------------------------------
-    # MODULUS MARGIN
-    # --------------------------------------------------------
-
-    MM = np.min(np.abs(1 + L_test))
-
-    Ms_db = 20 * np.log10(1 / MM)
-
-    # --------------------------------------------------------
-    # CLOSED-LOOP BANDWIDTH
-    # --------------------------------------------------------
-
-    T_test = L_test / (1 + L_test)
-
-    T_db = 20 * np.log10(np.abs(T_test))
-
-    # Integral action gives unity gain at DC
-    bandwidth_level = -3.0
-
-    bandwidth = np.nan
-
-    for i in range(len(f) - 1):
-
-        if (T_db[i] > bandwidth_level and
-                T_db[i + 1] <= bandwidth_level):
-
-            fraction = (
-                (bandwidth_level - T_db[i])
-                / (T_db[i + 1] - T_db[i])
-            )
-
-            log_fb = (
-                np.log10(f[i])
-                + fraction * (
-                    np.log10(f[i + 1]) - np.log10(f[i])
-                )
-            )
-
-            bandwidth = 10**log_fb
-            break
-
-    # --------------------------------------------------------
-    # REQUIREMENT CHECK
-    # --------------------------------------------------------
-
-    GM_pass = GM_min >= 6
-    PM_pass = PM_min >= 30
-    MM_pass = Ms_db <= 6
-
-    overall_pass = GM_pass and PM_pass and MM_pass
-
-    results_fd.append({
-        "fd (Hz)": fd_test,
-        "Bandwidth (Hz)": bandwidth,
-        "GM (dB)": GM_min,
-        "PM (deg)": PM_min,
-        "MM": MM,
-        "Peak Sensitivity (dB)": Ms_db,
-        "GM": "PASS" if GM_pass else "FAIL",
-        "PM": "PASS" if PM_pass else "FAIL",
-        "MM check": "PASS" if MM_pass else "FAIL",
-        "Overall": "PASS" if overall_pass else "FAIL"
-    })
-
-    responses_fd.append(T_db)
-
-
-# ============================================================
-# PRINT RESULTS
-# ============================================================
-
-results_fd_df = pd.DataFrame(results_fd)
-
-print("\nEXPERIMENT 3: DERIVATIVE FREQUENCY")
-print("----------------------------------")
-
-print(results_fd_df.to_string(
-    index=False,
-    float_format=lambda x: f"{x:.3f}"
-))
-
-
-# ============================================================
-# SELECT BEST CONTROLLER
-# ============================================================
-
-valid_designs = results_fd_df[
-    results_fd_df["Overall"] == "PASS"
-].dropna(subset=["Bandwidth (Hz)"])
-
-if not valid_designs.empty:
-
-    best_design = valid_designs.loc[
-        valid_designs["Bandwidth (Hz)"].idxmax()
-    ]
-
-    print("\nBEST DERIVATIVE FREQUENCY")
-    print(best_design.to_string())
-
-else:
-    print("\nNo design passes all requirements.")
-
-
-# ============================================================
-# PLOT CLOSED-LOOP COMPARISON
-# ============================================================
-
-plt.figure(figsize=(11, 6))
-
-for i, fd_test in enumerate(fd_values):
-
-    plt.semilogx(
-        f,
-        responses_fd[i],
-        label=f"fd = {fd_test:.2f} Hz"
-    )
-
-plt.axhline(
-    -3,
-    color="red",
-    linestyle="--",
-    label="-3 dB bandwidth"
+# Construct notch filter
+N = (
+    s**2 + 2 * zeta_z * wn * s + wn**2
+) / (
+    s**2 + 2 * zeta_p * wn * s + wn**2
 )
 
-plt.xlim(0.1, 10000)
-plt.ylim(-40, 15)
+# Original PID controller
+C_PID = kp * (
+    (1 + 2 * np.pi * fi / s)
+    * (1 + s / (2 * np.pi * fd))
+    / (1 + s / (2 * np.pi * ft))
+)
 
-plt.xlabel("Frequency [Hz]")
-plt.ylabel("Magnitude [dB]")
-plt.title("Experiment 3 - Derivative Frequency")
-plt.grid(True, which="both")
-plt.legend()
+# Second notch filter
+fn2 = 2144.0
+
+zeta_z2 = 0.02
+zeta_p2 = 0.10
+
+wn2 = 2 * np.pi * fn2
+
+N2 = (
+    s**2 + 2 * zeta_z2 * wn2 * s + wn2**2
+) / (
+    s**2 + 2 * zeta_p2 * wn2 * s + wn2**2
+)
+
+# Combined controller
+C_notch = C_PID * N * N2
+
+# Open-loop response
+L_original = H_total * C_PID
+L_notch = H_total * C_notch
+
+# Closed-loop response
+T_original = L_original / (1 + L_original)
+T_notch = L_notch / (1 + L_notch)
+
+# Sensitivity function
+S_original = 1 / (1 + L_original)
+S_notch = 1 / (1 + L_notch)
+
+
+
+
+# ============================================================
+# COMPARE ROBUSTNESS
+# ============================================================
+
+print("\nEXPERIMENT 5A: FIRST NOTCH FILTER")
+print("--------------------------------")
+
+for name, L_test in [
+    ("Original PID", L_original),
+    ("PID + Notch", L_notch)
+]:
+
+    MM = np.min(np.abs(1 + L_test))
+    Ms_db = 20 * np.log10(1 / MM)
+
+    worst_frequency = f[np.argmin(np.abs(1 + L_test))]
+
+    print(f"\n{name}")
+    print(f"Modulus margin: {MM:.4f}")
+    print(f"Peak sensitivity: {Ms_db:.3f} dB")
+    print(f"Worst frequency: {worst_frequency:.2f} Hz")
+
+    print(
+        "MM check:",
+        "PASS" if Ms_db <= 6 else "FAIL"
+    )
+
+# ============================================================
+# PLOT COMPARISON
+# ============================================================
+
+fig, axs = plt.subplots(
+    3, 1, figsize=(11, 12), sharex=True
+)
+
+# Open-loop magnitude
+axs[0].semilogx(
+    f, 20 * np.log10(np.abs(L_original)),
+    label="Original PID"
+)
+
+axs[0].semilogx(
+    f, 20 * np.log10(np.abs(L_notch)),
+    label="PID + Notch"
+)
+
+axs[0].axhline(0, color="red", linestyle="--")
+axs[0].set_ylabel("Magnitude [dB]")
+axs[0].set_title("Open-loop frequency response")
+
+# Closed-loop magnitude
+axs[1].semilogx(
+    f, 20 * np.log10(np.abs(T_original)),
+    label="Original PID"
+)
+
+axs[1].semilogx(
+    f, 20 * np.log10(np.abs(T_notch)),
+    label="PID + Notch"
+)
+
+axs[1].axhline(-3, color="red", linestyle="--")
+axs[1].set_ylabel("Magnitude [dB]")
+axs[1].set_title("Closed-loop frequency response")
+
+# Sensitivity
+axs[2].semilogx(
+    f, 20 * np.log10(np.abs(S_original)),
+    label="Original PID"
+)
+
+axs[2].semilogx(
+    f, 20 * np.log10(np.abs(S_notch)),
+    label="PID + Notch"
+)
+
+axs[2].axhline(
+    6, color="red", linestyle="--",
+    label="6 dB requirement"
+)
+
+axs[2].set_ylabel("Sensitivity [dB]")
+axs[2].set_title("Sensitivity function")
+axs[2].set_xlabel("Frequency [Hz]")
+
+for ax in axs:
+
+    ax.axvline(
+        fn, color="green",
+        linestyle=":", label="Notch frequency"
+    )
+
+    ax.grid(True, which="both")
+    ax.legend()
+    ax.set_xlim(0.1, 10000)
+
 plt.tight_layout()
-
-plt.savefig("Experiment_3_Derivative.png", dpi=300)
+plt.savefig("Experiment_5A_Notch.png", dpi=300)
 plt.show()
