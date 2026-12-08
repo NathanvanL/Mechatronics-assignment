@@ -16,7 +16,7 @@ fs = 1 / (30e-6)
 
 outputs = {"r to e": e, "r to u": u, "r to y": y}
 
-for nperseg in (256, 1024):
+for nperseg in (256, 512, 1024):
     frequencies, P_rr = scipy.signal.welch(
         r, fs=fs, window="boxcar", nperseg=nperseg)
     fig, (ax_magnitude, ax_phase) = plt.subplots(2, 1, sharex=True)
